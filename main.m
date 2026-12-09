@@ -108,6 +108,8 @@ static char gHookKeys[NTS_MAX_HOOKS][256];
 static int  gHookCount = 0;
 static pthread_mutex_t gHookMutex = PTHREAD_MUTEX_INITIALIZER;
 
+static void NTSInstallPlayerHooks(void);   // 定义在下面，先声明
+
 static BOOL NTSHookup(Class cls, SEL sel, IMP newImp, IMP *outOld) {
     if (!cls || !sel || !newImp) return NO;
     Method m = class_getInstanceMethod(cls, sel);
