@@ -159,8 +159,9 @@ static void hook_viewDidAppear(id self, SEL _cmd, BOOL animated) {
     }
 
     // 检查当前VC的view中是否有视频播放器
+    UIViewController *vc = (UIViewController *)self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        for (UIView *sub in self.view.subviews) {
+        for (UIView *sub in vc.view.subviews) {
             if (NTSIsVideoPlayerLayer(sub)) {
                 NTSTryStartPiP(sub);
             }
