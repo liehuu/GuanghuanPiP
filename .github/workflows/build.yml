@@ -6,6 +6,10 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+# 版本号单一来源。这里只用于产物命名与 Release。
+env:
+  VERSION: 1.0.4
+
 jobs:
   build:
     name: Build Debian Package
@@ -13,82 +17,59 @@ jobs:
     timeout-minutes: 90
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Theos dependencies
-        run: |
-          brew update
-          brew install ldid dpkg
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
 
-      - name: Setup Theos + SDK
+      - name: Show toolchain
         run: |
           set -e
-          export THEOS=/opt/theos
-          sudo mkdir -p $THEOS
-          # ★ 必须 --recursive + submodule update：
-          #   Theos 的 makefiles/pkg/... 里有子模块（含 dm.pl 依赖）。
-          #   只 clone 主仓会报 "make package requires dm.pl"（实测踩过）。
-          sudo git clone --depth=1 --recursive https://github.com/theos/theos.git $THEOS
-          cd $THEOS
-          sudo git submodule update --init --recursive --depth=1
-          cd - >/dev/null
-          sudo mkdir -p $THEOS/sdks
-          sudo chown -R $(whoami) $THEOS
-          ls $THEOS/bin/ | head -20
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphoneos --show-sdk-version
 
-          # 找 Xcode 自带的 iPhoneOS SDK，软链到 theos/sdks/
-          XCODE_SDK=$(ls -d /Applications/Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS*.sdk 2>/dev/null | sort -V | tail -1)
-          echo "Xcode SDK: $XCODE_SDK"
-          if [ -z "$XCODE_SDK" ]; then
-            echo "FATAL: no Xcode SDK found"; exit 1
-          fi
-          SDKVER=$(basename "$XCODE_SDK" | sed 's/iPhoneOS//;s/\.sdk//')
-          echo "SDKVER=$SDKVER"
-          ln -sfn "$XCODE_SDK" "$THEOS/sdks/iPhoneOS${SDKVER}.sdk"
-
-          # Makefile 里 TARGET 的 SDK 版本用这个
-          # ★ 用 perl 不用 sed：macOS 自带 BSD sed，`-i` 必须带空扩展名参数
-          #   （`sed -i "s|a|b|" file` 会把 file 当成命令，报
-          #    "extra characters at the end of G command" —— 实测踩过）
-          # ★ Makefile 在**仓库根**，不在子目录 GuanghuanPiP/ 里
-          perl -i -pe "s|iphone:clang:14\\.0:14\\.0|iphone:clang:\$ENV{SDKVER}:14.0|" Makefile
-          grep TARGET Makefile
-
-      - name: Build
+      # ★ 只编 arm64：宿主进程是光环 App，App Store 分发的 App 一律 arm64。
+      #   包标签分两种只是为了让不同设备的 Sileo 都愿意安装，
+      #   dylib 本身在两种包里字节相同（详见 devkit/build.sh 顶部注释）。
+      - name: Build (arm64e label)
         run: |
-          export THEOS=/opt/theos
-          export PATH="$THEOS/bin:$PATH"
-          # 仓库根下直接 make（不用 cd）
-          pwd
-          ls -la
-          make clean
-          make package DEBUG=0 FINALPACKAGE=1
+          set -e
+          sh devkit/build.sh iphoneos-arm64e "$VERSION"
+          cp .build/out/*.deb .
 
-      - name: Verify artifacts
+      - name: Build (arm64 label)
         run: |
-          # Theos 产出在 packages/ 或仓库根
-          find . -name "*.deb" -type f
-          for deb in $(find . -name "*.deb" -type f); do
-            echo "==== $deb ===="
-            dpkg-deb -I "$deb" || true
+          set -e
+          sh devkit/build.sh iphoneos-arm64 "$VERSION"
+          cp .build/out/*.deb .
+
+      - name: Report packages
+        run: |
+          set -e
+          echo "--- 产物 ---"
+          ls -l *.deb
+          for f in *.deb; do
+            echo ""
+            echo "== $f =="
+            echo "size   : $(wc -c < "$f")"
+            echo "sha256 : $(shasum -a 256 "$f" | cut -d' ' -f1)"
           done
 
-      - name: Upload artifact
+      - name: Upload Packages
         uses: actions/upload-artifact@v4
         with:
-          name: guanghuan-pip-deb
-          path: |
-            packages/*.deb
-            *.deb
-          retention-days: 30
+          name: packages-${{ env.VERSION }}
+          path: "*.deb"
+          if-no-files-found: error
 
       - name: Create Release on tag
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v1
         with:
           files: |
-            packages/*.deb
             *.deb
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -474,7 +474,10 @@ static void hook_viewDidAppear(id self, SEL _cmd, BOOL animated) {
     }
 }
 
-%ctor {
+// ★ 零 Theos 编译，没有 Logos 预处理，%ctor 是未定义符号。
+//   用标准 __attribute__((constructor))，clang 直接认。
+__attribute__((constructor))
+static void NTSInit(void) {
     gPiPControllers = [NSMutableDictionary dictionary];
 
     // ★★★ 加载即证：先落盘路径初始化，再写第一条日志。
@@ -552,38 +555,29 @@ static void hook_viewDidAppear(id self, SEL _cmd, BOOL animated) {
     MSHookMessageEx(vcCls, @selector(viewDidAppear:),
                     (IMP)hook_viewDidAppear, (IMP *)&orig_viewDidAppear);
 
+    NTSInstallPlayerHooks();
+
     NTSLog(@"hook 安装完成，等待进入后台");
 }
-// ★ Logos 的 %ctor { } 用花括号闭合，**不需要** %end（多写会 dangling）。
 
-#pragma mark - 已知播放器类
-
-%group PlayerHooks
-
-%hook AliyunPlayer
-- (void)startAliPlay {
-    %orig;
-    NTSLog(@"AliyunPlayer.startAliPlay 触发");
+// ---- 播放器类的 startAliPlay ----
+// 裸 MSHookMessageEx，不用 Logos（本插件零 Theos 编译，无 logos 预处理）。
+// orig 用单独静态变量：共用一个会被后初始化的覆盖，转发到错误原实现（踩过）。
+static void (*gOrigStartAli)(id, SEL);
+static void hook_startAliPlay(id self, SEL _cmd) {
+    if (gOrigStartAli) gOrigStartAli(self, _cmd);
+    NTSLog(@"startAliPlay 触发");
 }
-%end
-
-%hook VodPlayer
-- (void)startAliPlay {
-    %orig;
-    NTSLog(@"VodPlayer.startAliPlay 触发");
-}
-%end
-
-%hook AlivcNativePlayer
-- (void)startAliPlay {
-    %orig;
-    NTSLog(@"AlivcNativePlayer.startAliPlay 触发");
-}
-%end
-%end   /* 闭合 %group PlayerHooks */
-
-%ctor {
-    // ★ %init 必须在 %group 定义之后调用
-    %init(PlayerHooks);
-    NTSLog(@"PlayerHooks 组已初始化");
+static void NTSInstallPlayerHooks(void) {
+    NSArray *names = @[ @"AliyunPlayer", @"VodPlayer", @"AlivcNativePlayer" ];
+    for (NSString *n in names) {
+        Class c = NSClassFromString(n);
+        if (c && [c instancesRespondToSelector:@selector(startAliPlay)]) {
+            if (class_getInstanceMethod(c, @selector(startAliPlay))) {
+                MSHookMessageEx(c, @selector(startAliPlay),
+                                (IMP)hook_startAliPlay, (IMP *)&gOrigStartAli);
+                NTSLog(@"hook 安装: %@.startAliPlay", n);
+            }
+        }
+    }
 }

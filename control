@@ -1,9 +1,0 @@
-Package: com.fengb.guanghuanpip
-Name: GuanghuanPiP
-Version: 1.0.1
-Architecture: iphoneos-arm64e
-Depends: mobilesubstrate | ellekit, firmware (>= 14.0)
-Description: 为光环(光环-6.9.7, com.fmi.newClass)启用视频画中画(PiP)后台小窗播放功能
-Maintainer: fengb
-Author: fengb
-Section: Tweaks

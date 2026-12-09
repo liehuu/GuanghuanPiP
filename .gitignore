@@ -1,22 +1,21 @@
-# Build artifacts
+# 构建产物
+.build/
+out/
 *.deb
 *.dylib
-.theos/
-obj/
-packages/
-.deps/
 
-# Theos 构建产出的 plist（settings plist 等），但**保留手写的 filter plist**
-# 之前写 *.plist 把 GuanghuanPiP.plist 也屏蔽了 → 编译到 stage 时报
-# "You are missing a filter property list"（实测踩过）
-.theos/_/Library/MobileSubstrate/DynamicLibraries/*.plist
+# 不再用 Theos：Makefile / control / .theos/ 全部移除（1.0.4）
+# 构建改走 devkit/build.sh（clang + codesign + mkdeb.sh 拼 ar），
+# 照搬 AwemePipSwitch 1.0-3 的框架 —— 那套在抖音上实测生效。
 
-# IDE
+# IDE / OS
 .vscode/
 .idea/
 *.swp
-*.swo
-
-# OS
 .DS_Store
 Thumbs.db
+
+# 临时
+_art*/
+_ci.json
+_*.json
