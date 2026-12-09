@@ -4,6 +4,39 @@
 #import <objc/runtime.h>
 #import <substrate.h>
 
+#pragma mark - 已知播放器类
+
+// ★ helper 前向声明：%group 块里会调用它，但定义在下面。
+//   没有这个声明，C 编译器会因为「隐式声明」报错（iOS 15+ 是硬错误）。
+static void NTSTryStartPiPForAllWindows(void);
+
+%group PlayerHooks
+
+%hook AliyunPlayer
+- (void)startAliPlay {
+    %orig;
+    NTSLog(@"AliyunPlayer.startAliPlay");
+    NTSTryStartPiPForAllWindows();
+}
+%end
+
+%hook VodPlayer
+- (void)startAliPlay {
+    %orig;
+    NTSLog(@"VodPlayer.startAliPlay");
+    NTSTryStartPiPForAllWindows();
+}
+%end
+
+%hook AlivcNativePlayer
+- (void)startAliPlay {
+    %orig;
+    NTSLog(@"AlivcNativePlayer.startAliPlay");
+    NTSTryStartPiPForAllWindows();
+}
+%end
+%endgroup
+
 // 全局PiP控制器缓存
 static NSMutableDictionary<UIView*, AVPictureInPictureController*> *gPiPControllers = nil;
 
@@ -212,32 +245,3 @@ static void hook_viewDidAppear(id self, SEL _cmd, BOOL animated) {
 
 %end
 
-#pragma mark - 已知播放器类
-
-%group PlayerHooks
-
-%hook AliyunPlayer
-- (void)startAliPlay {
-    %orig;
-    NTSLog(@"AliyunPlayer.startAliPlay");
-    NTSTryStartPiPForAllWindows();
-}
-%end
-
-%hook VodPlayer
-- (void)startAliPlay {
-    %orig;
-    NTSLog(@"VodPlayer.startAliPlay");
-    NTSTryStartPiPForAllWindows();
-}
-%end
-
-%hook AlivcNativePlayer
-- (void)startAliPlay {
-    %orig;
-    NTSLog(@"AlivcNativePlayer.startAliPlay");
-    NTSTryStartPiPForAllWindows();
-}
-%end
-
-%end
