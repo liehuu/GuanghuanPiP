@@ -76,6 +76,11 @@ static void NTSDiag(NSString *fmt, ...) {
 }
 #define NTSLog(fmt, ...) NTSDiag((fmt), ##__VA_ARGS__)
 
+// ★ 前向声明：下面的手势目标类会用到这两个符号，但它们的定义在后面。
+//   没有声明就是「undeclared identifier」（编译器按出现顺序检查）。
+static void NTSRestoreFromFloatWindow(void);
+static UIWindow *gFloatWindow = nil;  // 悬浮窗，后面定义
+
 // 悬浮窗手势目标类。
 // ★ 不能用 target:nil + action:NULL（运行期崩），也不能指向不存在的方法。
 //   单独一个类是唯一稳妥写法。
@@ -115,7 +120,7 @@ static void NTSDiag(NSString *fmt, ...) {
 
 // ---- 全局状态 ----
 static NSMutableDictionary<NSValue *, AVPictureInPictureController *> *gPiPControllers = nil;
-static UIWindow *gFloatWindow = nil;      // 悬浮窗（方案B）
+// gFloatWindow 在前面已前向声明
 static UIView *gDetachedPlayerView = nil; // 被搬到悬浮窗的播放器视图
 static UIView *gPlayerOriginSuper = nil;  // 原来在哪个父视图上（回前台要还回去）
 static NSInteger gPlayerOriginIndex = -1;
@@ -139,7 +144,7 @@ static NSString *NTSDescribeLayerTree(UIView *v, NSInteger depth, NSInteger maxD
     } else if ([v.layer isKindOfClass:[CAEAGLLayer class]]) {
         extra = @"  <<<< CAEAGLLayer (可能是自渲染播放器)";
     }
-    [out appendFormat:@"%@%@ f=%d,%d,%dx%d hidden=%d%s\n",
+    [out appendFormat:@"%@%@ f=%d,%d,%dx%d hidden=%d %@\n",
                    indent, cls,
                    (int)v.frame.origin.x, (int)v.frame.origin.y,
                    (int)v.frame.size.width, (int)v.frame.size.height,
@@ -377,7 +382,8 @@ static void NTSOnEnterBackground(void) {
                 if (tree.length > 0) {
                     NSArray *ls = [tree componentsSeparatedByString:@"\n"];
                     for (NSInteger i = 0; i < ls.count && i < 40; i++) {
-                        if (ls[i].length) NTSLog(@"  %@", ls[i]);
+                        NSString *ln = (NSString *)ls[i];
+                        if (ln.length) NTSLog(@"  %@", ln);
                     }
                 }
             }
