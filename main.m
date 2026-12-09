@@ -646,6 +646,7 @@ static void NTSInstallPlayerHooks(void) {
                               (IMP)hook_startAliPlay, (IMP *)&gOrigStartAli)) {
                     NTSLog(@"hook 安装: %@.startAliPlay", n);
                 }
+            }
         }
     }
 }
