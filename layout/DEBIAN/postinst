@@ -1,0 +1,56 @@
+#!/bin/sh
+# GuanghuanPiP postinst
+#
+# ★★★ 1.0.3 实测：装完打开 App 无反应（dylib 没被加载）。三个可能原因：
+#   ① filter plist 被 Theos 转成 binary —— substrate 的 filter 解析器只认
+#      openstep 文本格式。已通过 layout/ 绕过（Theos 对 layout 内容原样打包）。
+#   ② RootHide 有路径重映射，/Library 不一定指向它读的那个目录。
+#      所以这里把 dylib + plist **再复制一份**到 RootHide 常见的路径。
+#   ③ loader 要重启 App 才重新扫描 —— 这个不能由 postinst 做。
+#
+# ★★★ 绝不在 postinst 里调 sbreload / killall / respring / launchctl：
+#   dpkg 末步杀前台 Sileo 会让安装变"半装"（显示装上了其实没跑完），
+#   而且 `|| true` 兜不住。重启让用户自己做。
+set -e
+
+DL=/Library/MobileSubstrate/DynamicLibraries
+
+# 候选目标路径：RootHide 重映射下的常见位置。只**复制**，不删不改别的。
+for DIR in \
+    /var/mobile/Library/MobileSubstrate/DynamicLibraries \
+    /var/jb/Library/MobileSubstrate/DynamicLibraries \
+    ; do
+    if [ -d "$DIR" ]; then
+        cp -f "$DL/GuanghuanPiP.dylib" "$DL/GuanghuanPiP.plist" "$DIR/" 2>/dev/null || true
+        chmod 755 "$DIR/GuanghuanPiP.dylib" 2>/dev/null || true
+        chmod 644 "$DIR/GuanghuanPiP.plist" 2>/dev/null || true
+    fi
+done
+
+# RootHide 的 roothide 特定目录（不存在就建）
+if [ -d /var/mobile/Library ]; then
+    mkdir -p /var/mobile/Library/MobileSubstrate/DynamicLibraries 2>/dev/null || true
+    cp -f "$DL/GuanghuanPiP.dylib" "$DL/GuanghuanPiP.plist" \
+       /var/mobile/Library/MobileSubstrate/DynamicLibraries/ 2>/dev/null || true
+    chmod 755 /var/mobile/Library/MobileSubstrate/DynamicLibraries/GuanghuanPiP.dylib 2>/dev/null || true
+fi
+
+# ---- 安装凭据：证明"dpkg 真的跑完了 postinst" ----
+# 分层判断用：
+#   DPKG.txt 在、GuanghuanPiP.txt 不在 → 装完了但 dylib 没加载 → 加载层
+#   DPKG.txt 不在 → postinst 没跑 → dpkg/权限问题
+for OUT in /var/mobile /var/mobile/Documents /tmp; do
+    if [ -d "$OUT" ] && [ -w "$OUT" ]; then
+        {
+            echo "GuanghuanPiP postinst 执行成功"
+            echo "date: $(date)"
+            echo "--- dylib 落点 ---"
+            ls -l "$DL/GuanghuanPiP.dylib" "$DL/GuanghuanPiP.plist" 2>&1
+            echo "--- 已复制到 ---"
+            ls -l /var/mobile/Library/MobileSubstrate/DynamicLibraries/ 2>&1
+        } > "$OUT/GuanghuanPiP-DPKG.txt" 2>&1
+        break
+    fi
+done
+
+exit 0
