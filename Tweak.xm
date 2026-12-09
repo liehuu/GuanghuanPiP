@@ -206,13 +206,10 @@ static void hook_viewDidAppear(id self, SEL _cmd, BOOL animated) {
     MSHookMessageEx(vcClass, @selector(viewDidAppear:),
                     (IMP)hook_viewDidAppear, (IMP *)&orig_viewDidAppear);
 
-    // 播放器类的 hook 见下方 %group PlayerHooks（用 Logos %hook，
-    // 避免裸 hook 的 orig_xxx 全局静态变量被多个类覆盖）——在本函数末尾 %init。
+    // 播放器类的 hook 见下方 %group PlayerHooks，%init 在文件末尾的
+    // 独立 %ctor 里调用 —— 必须在 %group 定义之后。
 
     NTSLog(@"GuanghuanPiP: Tweak loaded successfully for 光环 (com.fmi.newClass, v6.9.7)");
-
-    // 初始化播放器类 hook 组
-    %init(PlayerHooks);
 }
 
 %end
