@@ -26,9 +26,16 @@ jobs:
           set -e
           export THEOS=/opt/theos
           sudo mkdir -p $THEOS
-          sudo git clone --depth=1 https://github.com/theos/theos.git $THEOS
+          # ★ 必须 --recursive + submodule update：
+          #   Theos 的 makefiles/pkg/... 里有子模块（含 dm.pl 依赖）。
+          #   只 clone 主仓会报 "make package requires dm.pl"（实测踩过）。
+          sudo git clone --depth=1 --recursive https://github.com/theos/theos.git $THEOS
+          cd $THEOS
+          sudo git submodule update --init --recursive --depth=1
+          cd - >/dev/null
           sudo mkdir -p $THEOS/sdks
           sudo chown -R $(whoami) $THEOS
+          ls $THEOS/bin/ | head -20
 
           # 找 Xcode 自带的 iPhoneOS SDK，软链到 theos/sdks/
           XCODE_SDK=$(ls -d /Applications/Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS*.sdk 2>/dev/null | sort -V | tail -1)
