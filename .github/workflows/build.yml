@@ -41,7 +41,10 @@ jobs:
           ln -sfn "$XCODE_SDK" "$THEOS/sdks/iPhoneOS${SDKVER}.sdk"
 
           # Makefile 里 TARGET 的 SDK 版本用这个
-          sed -i "s|iphone:clang:14.0:14.0|iphone:clang:${SDKVER}:14.0|" GuanghuanPiP/Makefile
+          # ★ 用 perl 不用 sed：macOS 自带 BSD sed，`-i` 必须带空扩展名参数
+          #   （`sed -i "s|a|b|" file` 会把 file 当成命令，报
+          #    "extra characters at the end of G command" —— 实测踩过）
+          perl -i -pe "s|iphone:clang:14\\.0:14\\.0|iphone:clang:\$ENV{SDKVER}:14.0|" GuanghuanPiP/Makefile
           grep TARGET GuanghuanPiP/Makefile
 
       - name: Build
