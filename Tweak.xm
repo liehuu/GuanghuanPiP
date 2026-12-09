@@ -4,10 +4,15 @@
 #import <objc/runtime.h>
 #import <substrate.h>
 
+// 日志宏。统一走 NSLog，方便 `log stream --predicate 'process == "LNVideo"'` 过滤。
+// ★ 之前只在代码里用了 NTSLog 却忘了定义 → 编译报 "undeclared identifier"。
+#define NTSLog(fmt, ...) NSLog((@"[GuanghuanPiP] " fmt), ##__VA_ARGS__)
+
 
 
 // 全局PiP控制器缓存
-static NSMutableDictionary<UIView*, AVPictureInPictureController*> *gPiPControllers = nil;
+// ★ key 用 NSValue 包 UIView* —— ObjC 字典不接受裸对象指针作 key
+static NSMutableDictionary<NSValue*, AVPictureInPictureController*> *gPiPControllers = nil;
 
 // 判断一个视图是否为视频播放器层
 static BOOL NTSIsVideoPlayerLayer(UIView *view) {
@@ -66,7 +71,7 @@ static AVPictureInPictureController *NTSGetOrCreatePiPController(UIView *view) {
         gPiPControllers = [NSMutableDictionary dictionary];
     }
 
-    AVPictureInPictureController *pip = gPiPControllers[view];
+    AVPictureInPictureController *pip = gPiPControllers[[NSValue valueWithPointer:(__bridge void *)view]];
     if (pip) return pip;
 
     AVPlayer *player = NTSGetPlayerFromView(view);
@@ -102,7 +107,7 @@ static AVPictureInPictureController *NTSGetOrCreatePiPController(UIView *view) {
     }
     pip.requiresLinearPlayback = NO;
 
-    gPiPControllers[view] = pip;
+    gPiPControllers[[NSValue valueWithPointer:(__bridge void *)view]] = pip;
     return pip;
 }
 
@@ -139,8 +144,8 @@ static void hook_playerLayer_setPlayer(id self, SEL _cmd, AVPlayer *player) {
     if (player && [AVPictureInPictureController isPictureInPictureSupported]) {
         // 延迟一下确保layer已添加到视图层级
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (self.superview) {
-                NTSTryStartPiP(self);
+            if ([(UIView *)self superview]) {
+                NTSTryStartPiP((UIView *)self);
             }
         });
     }
@@ -186,12 +191,15 @@ static void hook_viewDidAppear(id self, SEL _cmd, BOOL animated) {
                                                       object:nil
                                                        queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(NSNotification *note) {
-        for (UIView *key in [gPiPControllers allKeys]) {
+        // key 是 NSValue（包 UIView*），先收集再删，避免边遍历边改
+        NSMutableArray *dead = [NSMutableArray array];
+        for (NSValue *key in [gPiPControllers allKeys]) {
             AVPictureInPictureController *pip = gPiPControllers[key];
             if (![pip isPictureInPictureActive]) {
-                [gPiPControllers removeObjectForKey:key];
+                [dead addObject:key];
             }
         }
+        [gPiPControllers removeObjectsForKeys:dead];
     }];
 
     // Hook AVPlayerLayer - setPlayer:
