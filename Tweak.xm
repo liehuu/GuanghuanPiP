@@ -4,38 +4,7 @@
 #import <objc/runtime.h>
 #import <substrate.h>
 
-#pragma mark - 已知播放器类
 
-// ★ helper 前向声明：%group 块里会调用它，但定义在下面。
-//   没有这个声明，C 编译器会因为「隐式声明」报错（iOS 15+ 是硬错误）。
-static void NTSTryStartPiPForAllWindows(void);
-
-%group PlayerHooks
-
-%hook AliyunPlayer
-- (void)startAliPlay {
-    %orig;
-    NTSLog(@"AliyunPlayer.startAliPlay");
-    NTSTryStartPiPForAllWindows();
-}
-%end
-
-%hook VodPlayer
-- (void)startAliPlay {
-    %orig;
-    NTSLog(@"VodPlayer.startAliPlay");
-    NTSTryStartPiPForAllWindows();
-}
-%end
-
-%hook AlivcNativePlayer
-- (void)startAliPlay {
-    %orig;
-    NTSLog(@"AlivcNativePlayer.startAliPlay");
-    NTSTryStartPiPForAllWindows();
-}
-%end
-%endgroup
 
 // 全局PiP控制器缓存
 static NSMutableDictionary<UIView*, AVPictureInPictureController*> *gPiPControllers = nil;
@@ -126,8 +95,11 @@ static AVPictureInPictureController *NTSGetOrCreatePiPController(UIView *view) {
     pip = [[AVPictureInPictureController alloc] initWithPlayerLayer:playerLayer];
     if (!pip) return nil;
 
-    pip.delegate = nil; // 可选：设置delegate处理生命周期
-    pip.canStartPictureInPictureAutomaticallyFromInline = YES;
+    // ★ canStartPictureInPictureAutomaticallyFromInline 是 iOS 14.2+ 的 API，
+    //   而部署目标是 14.0 —— 必须包在 @available 里，否则 -Werror 直接编译失败。
+    if (@available(iOS 14.2, *)) {
+        pip.canStartPictureInPictureAutomaticallyFromInline = YES;
+    }
     pip.requiresLinearPlayback = NO;
 
     gPiPControllers[view] = pip;
@@ -245,3 +217,38 @@ static void hook_viewDidAppear(id self, SEL _cmd, BOOL animated) {
 
 %end
 
+#pragma mark - 已知播放器类
+
+// ★ helper 已在上面定义，group 里可直接调用。
+%group PlayerHooks
+
+%hook AliyunPlayer
+- (void)startAliPlay {
+    %orig;
+    NTSLog(@"AliyunPlayer.startAliPlay");
+    NTSTryStartPiPForAllWindows();
+}
+%end
+
+%hook VodPlayer
+- (void)startAliPlay {
+    %orig;
+    NTSLog(@"VodPlayer.startAliPlay");
+    NTSTryStartPiPForAllWindows();
+}
+%end
+
+%hook AlivcNativePlayer
+- (void)startAliPlay {
+    %orig;
+    NTSLog(@"AlivcNativePlayer.startAliPlay");
+    NTSTryStartPiPForAllWindows();
+}
+%end
+%endgroup
+
+%ctor {
+    // ★ %init 必须在 %group **定义之后**调用。
+    //   放在这个独立 ctor 里（Logos 允许多个 ctor，都会执行）。
+    %init(PlayerHooks);
+}
