@@ -2,7 +2,10 @@
 #import <AVFoundation/AVFoundation.h>
 #import <AVKit/AVKit.h>
 #import <objc/runtime.h>
-#import <substrate.h>
+#import <pthread.h>
+#import <string.h>
+#import <stdio.h>
+#import <objc/message.h>
 
 // ============================================================================
 // 日志 + 加载自证
@@ -81,6 +84,71 @@ static NSString *NTSInitDiagPath(void) {
 }
 
 #define NTSLog(fmt, ...) NTSDiag((fmt), ##__VA_ARGS__)
+
+// ============================================================================
+// hook 工具：纯 objc runtime，**不依赖 substrate**。
+//
+// ★ 1.0-4 之前 import <substrate.h> + MSHookMessageEx —— 但本插件零 Theos
+//   编译，substrate.h 只在 Theos 安装目录里有，CI 上必然
+//   "fatal error: 'substrate.h' file not found"（实测）。
+//
+//   AwemePipSwitch 的做法（在抖音上实测生效）：只用
+//   `method_setImplementation`（libobjc 公开 API），配合一个
+//   「类|selector」字符串幂等表。好处：
+//     · 零第三方依赖，任何 clang 都能编
+//     · 不会和宿主已装的 substrate / ellekit 抢同一张方法表
+//     · 幂等闸挡住「重入替换导致 orig 指向自己」的自递归崩溃
+//
+// ★ orig 必须**按调用对象**转发：method_setImplementation 返回的 old IMP
+//   就是原实现，存起来直接调即可，不存在"被后初始化的覆盖"问题
+//   （那是多个类共用一个全局变量才会出的错）。
+// ============================================================================
+#define NTS_MAX_HOOKS 32
+static char gHookKeys[NTS_MAX_HOOKS][256];
+static int  gHookCount = 0;
+static pthread_mutex_t gHookMutex = PTHREAD_MUTEX_INITIALIZER;
+
+static BOOL NTSHookup(Class cls, SEL sel, IMP newImp, IMP *outOld) {
+    if (!cls || !sel || !newImp) return NO;
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) return NO;
+
+    char key[256];
+    snprintf(key, sizeof(key), "%s|%s", class_getName(cls), sel_getName(sel));
+
+    pthread_mutex_lock(&gHookMutex);
+    for (int i = 0; i < gHookCount; i++) {
+        if (strcmp(gHookKeys[i], key) == 0) {
+            pthread_mutex_unlock(&gHookMutex);
+            if (outOld) {
+                *outOld = NULL;      // 已装过 → 不重复替换
+            }
+            return NO;
+        }
+    }
+    BOOL registered = NO;
+    if (gHookCount < NTS_MAX_HOOKS) {
+        strncpy(gHookKeys[gHookCount], key, sizeof(gHookKeys[0]) - 1);
+        gHookKeys[gHookCount][sizeof(gHookKeys[0]) - 1] = '\0';
+        gHookCount++;
+        registered = YES;
+    }
+    pthread_mutex_unlock(&gHookMutex);
+
+    // ★ 表满了宁可不装 —— 绝不能装成自递归
+    if (!registered) {
+        if (outOld) {
+            *outOld = NULL;
+        }
+        return NO;
+    }
+
+    IMP old = method_setImplementation(m, newImp);
+    if (outOld) {
+        *outOld = old;
+    }
+    return YES;
+}
 
 // ★ 前向声明：下面的手势目标类会用到这两个符号，但它们的定义在后面。
 //   没有声明就是「undeclared identifier」（编译器按出现顺序检查）。
@@ -548,12 +616,12 @@ static void NTSInit(void) {
 
     Class plc = NSClassFromString(@"AVPlayerLayer");
     if (plc) {
-        MSHookMessageEx(plc, @selector(setPlayer:),
-                        (IMP)hook_playerLayer_setPlayer, (IMP *)&orig_playerLayer_setPlayer);
+        NTSHookup(plc, @selector(setPlayer:),
+                  (IMP)hook_playerLayer_setPlayer, (IMP *)&orig_playerLayer_setPlayer);
     }
     Class vcCls = [UIViewController class];
-    MSHookMessageEx(vcCls, @selector(viewDidAppear:),
-                    (IMP)hook_viewDidAppear, (IMP *)&orig_viewDidAppear);
+    NTSHookup(vcCls, @selector(viewDidAppear:),
+              (IMP)hook_viewDidAppear, (IMP *)&orig_viewDidAppear);
 
     NTSInstallPlayerHooks();
 
@@ -574,10 +642,10 @@ static void NTSInstallPlayerHooks(void) {
         Class c = NSClassFromString(n);
         if (c && [c instancesRespondToSelector:@selector(startAliPlay)]) {
             if (class_getInstanceMethod(c, @selector(startAliPlay))) {
-                MSHookMessageEx(c, @selector(startAliPlay),
-                                (IMP)hook_startAliPlay, (IMP *)&gOrigStartAli);
-                NTSLog(@"hook 安装: %@.startAliPlay", n);
-            }
+                if (NTSHookup(c, @selector(startAliPlay),
+                              (IMP)hook_startAliPlay, (IMP *)&gOrigStartAli)) {
+                    NTSLog(@"hook 安装: %@.startAliPlay", n);
+                }
         }
     }
 }
