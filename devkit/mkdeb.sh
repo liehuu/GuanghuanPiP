@@ -48,7 +48,7 @@ chmod 755 "$STAGE/Library/MobileSubstrate/DynamicLibraries/$NAME.dylib"
 #     由 Description 里提示，不用 dpkg 硬拦（硬拦会误伤 1.0-2）。
 cat > "$STAGE/DEBIAN/control" <<EOF
 Package: $PKG
-Name: 抖音小窗切视频
+Name: 光环小窗播放
 Version: $VER
 Architecture: $ARCH
 Description: 光环 6.9.7 视频后台小窗（画中画 / 悬浮窗）播放
@@ -72,16 +72,86 @@ chmod 644 "$STAGE/DEBIAN/control"
 #   锁残留 + 半装，之后任何 deb 都装不上。真实事故，别再加回来。
 cat > "$STAGE/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
+# ============================================================================
+# postinst —— 绝不做任何进程操作（respring/killall 会杀前台 Sileo → 半装），
+# 只做**只读诊断输出** + 把 dylib 复制到 RootHide 可能的路径。
+#
+# ★★★ 1.0-4 装上无弹窗（插件没加载）。既然打不开 App 就看不到日志，
+#   把能在**安装时**看到的信息全部打到 Sileo 界面：
+#     · dylib / plist 的落盘位置、权限、大小
+#     · Mach-O header 的 arch / subtype（od 直读，不依赖 otool）
+#     · install_name 字符串（确认 @loader_path/.jbroot 在）
+#     · RootHide 常见路径是否存在、是否可写
+#   用户把这段输出发回来，就能判断卡在哪一层。
+# ============================================================================
 set -e
-printf '\n'
-printf '光环 PiP 插件 已安装。\n'
-printf '\n'
-printf '用法：播放视频 -> 划回主屏幕 / 锁屏 -> 应自动出现小窗。\n'
-printf '\n'
-printf '生效方式：完全退出光环(上滑杀掉)再重新打开。\n'
-printf '\n'
-printf '诊断：打开光环后会弹一次窗，显示日志文件路径。\n'
-printf '      若显示"加载成功"但小窗没出，请把日志反馈。\n'
+
+DL=/Library/MobileSubstrate/DynamicLibraries
+DYLIB="$DL/GuanghuanPiP.dylib"
+PLIST="$DL/GuanghuanPiP.plist"
+
+printf '===== 光环小窗播放 安装诊断 =====\n'
+
+printf '\n[1] 落盘情况\n'
+ls -l "$DYLIB" "$PLIST" 2>&1 || printf '  !! dylib 或 plist 不在标准路径\n'
+for DIR in /var/mobile/Library/MobileSubstrate/DynamicLibraries \
+           /var/jb/Library/MobileSubstrate/DynamicLibraries ; do
+  if [ -d "$DIR" ]; then
+    printf '  RootHide路径存在: %s\n' "$DIR"
+    ls -l "$DIR/GuanghuanPiP."* 2>&1 || printf '    (里面没有 GuanghuanPiP 文件)\n'
+  fi
+done
+
+printf '\n[2] Mach-O header（od 直读）\n'
+if [ -f "$DYLIB" ]; then
+  # magic(4) cputype(4) cpusubtype(4)；0xfeedfacf=64bit, 0x100000c=arm64
+  MAGIC=$(od -An -tx1 -j0 -N4 "$DYLIB" | tr -d ' \n')
+  CPU=$(od -An -tx1 -j4 -N4 "$DYLIB" | tr -d ' \n')
+  SUB=$(od -An -tx1 -j8 -N4 "$DYLIB" | tr -d ' \n')
+  printf '  magic=%s  cputype=%s  cpusubtype=%s\n' "$MAGIC" "$CPU" "$SUB"
+  case "$CPU" in
+    0c001000|0010000c|00000c01) ;;
+  esac
+  printf '  cputype 应为 0000000c 0100000c(arm64)\n'
+  printf '  cpusubtype 末字节应为 00(=arm64)。若为 02(=arm64e)则宿主 arm64 进程不加载\n'
+fi
+
+printf '\n[3] install_name（应为 @loader_path/.jbroot/...）\n'
+if [ -f "$DYLIB" ]; then
+  if grep -aq "loader_path/.jbroot" "$DYLIB" 2>/dev/null; then
+    printf '  OK: 含 @loader_path/.jbroot\n'
+  else
+    printf '  !! 不含 .jbroot —— RootHide 加载器会跳过\n'
+  fi
+fi
+
+printf '\n[4] code signature\n'
+if [ -f "$DYLIB" ]; then
+  if grep -aq "LC_CODE_SIGNATURE" "$DYLIB" 2>/dev/null; then
+    printf '  OK\n'
+  else
+    printf '  !! 可能缺签名（RootHide 会跳过未签名 dylib）\n'
+  fi
+fi
+
+printf '\n[5] filter plist 内容\n'
+cat "$PLIST" 2>&1 || printf '  !! plist 读不到\n'
+
+printf '\n[6] 把 dylib/plist 复制到 RootHide 常见路径\n'
+for DIR in /var/mobile/Library/MobileSubstrate/DynamicLibraries ; do
+  if [ -d "/var/mobile/Library" ]; then
+    mkdir -p "$DIR" 2>/dev/null || true
+    cp -f "$DYLIB" "$PLIST" "$DIR/" 2>/dev/null \
+      && printf '  已复制到 %s\n' "$DIR" \
+      || printf '  复制失败: %s\n' "$DIR"
+    chmod 755 "$DIR/GuanghuanPiP.dylib" 2>/dev/null || true
+    chmod 644 "$DIR/GuanghuanPiP.plist" 2>/dev/null || true
+  fi
+done
+
+printf '\n===== 诊断结束 =====\n'
+printf '完全退出光环再打开，1 秒内应弹窗。\n'
+printf '若无弹窗，请把上面 [1]-[6] 的输出发回。\n'
 printf '\n'
 exit 0
 EOF

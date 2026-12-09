@@ -1,1 +1,7 @@
-{ Filter = { Bundles = ( "com.fmi.newClass" ); Executables = ( "LNVideo" ); }; }
+{
+    Filter = {
+        Bundles = (
+            "com.fmi.newClass"
+        );
+    };
+}
