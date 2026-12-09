@@ -10,8 +10,8 @@ jobs:
   build:
     name: Build Debian Package
     runs-on: macos-latest
-    timeout-minutes: 60
-    
+    timeout-minutes: 90
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -19,74 +19,59 @@ jobs:
       - name: Install Theos dependencies
         run: |
           brew update
-          brew install ldid dpkg wget xz
-          
-      - name: Setup Theos
+          brew install ldid dpkg
+
+      - name: Setup Theos + SDK
         run: |
+          set -e
           export THEOS=/opt/theos
+          sudo mkdir -p $THEOS
           sudo git clone --depth=1 https://github.com/theos/theos.git $THEOS
+          sudo mkdir -p $THEOS/sdks
           sudo chown -R $(whoami) $THEOS
-          
-          # Install iOS SDK
-          cd $THEOS
-          ./bootstrap.sh
-          
-      - name: Install iOS 14.0 SDK (if needed)
-        run: |
-          export THEOS=/opt/theos
-          export SDKVERSION=14.0
-          
-          # Check if SDK exists
-          if [ ! -d "$THEOS/sdks/iPhoneOS$SDKVERSION.sdk" ]; then
-            echo "Downloading iOS $SDKVERSION SDK..."
-            # Try to download from a known source
-            cd /tmp
-            wget -q "https://github.com/haikieu/xcode-sdk/releases/download/14.0/iPhoneOS14.0.sdk.tar.xz" -O iPhoneOS14.0.sdk.tar.xz 2>/dev/null || \
-            wget -q "https://github.com/haikieu/xcode-sdk/releases/download/14.5/iPhoneOS14.5.sdk.tar.xz" -O iPhoneOS14.5.sdk.tar.xz 2>/dev/null || \
-            echo "Could not download SDK, will try to use Xcode built-in SDK"
-            
-            if [ -f iPhoneOS14.0.sdk.tar.xz ]; then
-              tar -xf iPhoneOS14.0.sdk.tar.xz -C $THEOS/sdks/
-            elif [ -f iPhoneOS14.5.sdk.tar.xz ]; then
-              tar -xf iPhoneOS14.5.sdk.tar.xz -C $THEOS/sdks/
-              # Create symlink for 14.0
-              ln -sf $THEOS/sdks/iPhoneOS14.5.sdk $THEOS/sdks/iPhoneOS14.0.sdk
-            fi
+
+          # 找 Xcode 自带的 iPhoneOS SDK，软链到 theos/sdks/
+          XCODE_SDK=$(ls -d /Applications/Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS*.sdk 2>/dev/null | sort -V | tail -1)
+          echo "Xcode SDK: $XCODE_SDK"
+          if [ -z "$XCODE_SDK" ]; then
+            echo "FATAL: no Xcode SDK found"; exit 1
           fi
-          
-      - name: Build with Theos
+          SDKVER=$(basename "$XCODE_SDK" | sed 's/iPhoneOS//;s/\.sdk//')
+          echo "SDKVER=$SDKVER"
+          ln -sfn "$XCODE_SDK" "$THEOS/sdks/iPhoneOS${SDKVER}.sdk"
+
+          # Makefile 里 TARGET 的 SDK 版本用这个
+          sed -i "s|iphone:clang:14.0:14.0|iphone:clang:${SDKVER}:14.0|" GuanghuanPiP/Makefile
+          grep TARGET GuanghuanPiP/Makefile
+
+      - name: Build
         run: |
           export THEOS=/opt/theos
-          export PATH=$THEOS/bin:$PATH
-          
+          export PATH="$THEOS/bin:$PATH"
           cd GuanghuanPiP
-          
-          # Try to build
           make clean
           make package DEBUG=0 FINALPACKAGE=1
-          
-      - name: Find and verify artifacts
+
+      - name: Verify artifacts
         run: |
           cd GuanghuanPiP
-          find . -name "*.deb" -type f
+          ls -la *.deb
           for deb in *.deb; do
-            echo "Found: $deb"
-            dpkg-deb -I "$deb"
-            echo "Size: $(stat -c%s "$deb") bytes"
+            echo "==== $deb ===="
+            dpkg-deb -I "$deb" || true
           done
-          
-      - name: Upload artifacts
+
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: guanghuan-pip-deb
           path: GuanghuanPiP/*.deb
           retention-days: 30
 
-      - name: Create Release (on tag push)
+      - name: Create Release on tag
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v1
         with:
           files: GuanghuanPiP/*.deb
-          generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

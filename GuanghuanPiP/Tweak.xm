@@ -110,14 +110,8 @@ static void NTSTryStartPiP(UIView *view) {
     }
 }
 
-// Hook UIApplication - 应用进入后台时尝试启动PiP
-static void (*orig_applicationDidEnterBackground)(id, SEL, UIApplication*);
-static void hook_applicationDidEnterBackground(id self, SEL _cmd, UIApplication *app) {
-    if (orig_applicationDidEnterBackground) {
-        orig_applicationDidEnterBackground(self, _cmd, app);
-    }
-
-    // 遍历所有窗口，寻找视频播放器并尝试启动PiP
+// 遍历所有窗口，寻找视频播放器并尝试启动PiP
+static void NTSTryStartPiPForAllWindows(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         for (UIWindow *window in [UIApplication sharedApplication].windows) {
             if (!window || window.hidden) continue;
@@ -164,39 +158,36 @@ static void hook_viewDidAppear(id self, SEL _cmd, BOOL animated) {
     });
 }
 
-// 额外Hook：已知播放器类的播放方法
-static void (*orig_startAliPlay)(id, SEL);
-static void hook_startAliPlay(id self, SEL _cmd) {
-    if (orig_startAliPlay) {
-        orig_startAliPlay(self, _cmd);
-    }
-    // 播放开始后尝试启动PiP
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        // 尝试从self获取关联的视图
-        UIView *view = nil;
-        @try {
-            view = [self valueForKey:@"view"];
-        } @catch (NSException *e) {}
-        if (!view) {
-            @try {
-                view = [self valueForKey:@"playerView"];
-            } @catch (NSException *e) {}
-        }
-        if (view && [view isKindOfClass:[UIView class]]) {
-            NTSTryStartPiP(view);
-        }
-    }
-}
-
 // 构造函数入口
 %ctor {
     // 初始化全局字典
     gPiPControllers = [NSMutableDictionary dictionary];
 
-    // Hook UIApplicationDelegate - applicationDidEnterBackground
-    Class appClass = [UIApplication class];
-    MSHookMessageEx(appClass, @selector(applicationDidEnterBackground:),
-                    (IMP)hook_applicationDidEnterBackground, (IMP *)&orig_applicationDidEnterBackground);
+    // ★ 应用进入后台 → 尝试启动 PiP。
+    //   ★ 用**通知**而不是 hook UIApplication 的 applicationDidEnterBackground:：
+    //     那个方法在 UIApplication 类上不存在（属于各 AppDelegate），
+    //     MSHookMessageEx 找不到方法会静默失败甚至崩。
+    //     UIApplicationDidEnterBackgroundNotification 是系统事件，最可靠。
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidEnterBackgroundNotification
+                                                      object:nil
+                                                       queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *note) {
+        NTSLog(@"app did enter background");
+        NTSTryStartPiPForAllWindows();
+    }];
+
+    // ★ 回到前台时清理已失效的 PiP 控制器（播放器可能已销毁）
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
+                                                      object:nil
+                                                       queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *note) {
+        for (UIView *key in [gPiPControllers allKeys]) {
+            AVPictureInPictureController *pip = gPiPControllers[key];
+            if (![pip isPictureInPictureActive]) {
+                [gPiPControllers removeObjectForKey:key];
+            }
+        }
+    }];
 
     // Hook AVPlayerLayer - setPlayer:
     Class playerLayerClass = NSClassFromString(@"AVPlayerLayer");
@@ -210,26 +201,43 @@ static void hook_startAliPlay(id self, SEL _cmd) {
     MSHookMessageEx(vcClass, @selector(viewDidAppear:),
                     (IMP)hook_viewDidAppear, (IMP *)&orig_viewDidAppear);
 
-    // 额外Hook已知的播放器类的播放方法
-    NSArray *playerClasses = @[
-        @"AliyunPlayer", @"VodPlayer", @"AlivcNativePlayer",
-        @"YGVideoPlayer", @"XEVideoPlayer", @"VHPlayer",
-        @"MoviePlayer", @"ListPlayer", @"AliListPlayer"
-    ];
+    // 播放器类的 hook 见下方 %group PlayerHooks（用 Logos %hook，
+    // 避免裸 hook 的 orig_xxx 全局静态变量被多个类覆盖）——在本函数末尾 %init。
 
-    for (NSString *clsName in playerClasses) {
-        Class cls = NSClassFromString(clsName);
-        if (cls) {
-            SEL startSel = NSSelectorFromString(@"startAliPlay");
-            if ([cls instancesRespondToSelector:startSel]) {
-                MSHookMessageEx(cls, startSel,
-                                (IMP)hook_startAliPlay, (IMP *)&orig_startAliPlay);
-                NSLog(@"GuanghuanPiP: Hooked startAliPlay for %@", clsName);
-            }
-        }
-    }
+    NTSLog(@"GuanghuanPiP: Tweak loaded successfully for 光环 (com.fmi.newClass, v6.9.7)");
 
-    NSLog(@"GuanghuanPiP: Tweak loaded successfully for 光环 (com.fmi.newClass, v6.9.7)");
+    // 初始化播放器类 hook 组
+    %init(PlayerHooks);
 }
+
+%end
+
+#pragma mark - 已知播放器类
+
+%group PlayerHooks
+
+%hook AliyunPlayer
+- (void)startAliPlay {
+    %orig;
+    NTSLog(@"AliyunPlayer.startAliPlay");
+    NTSTryStartPiPForAllWindows();
+}
+%end
+
+%hook VodPlayer
+- (void)startAliPlay {
+    %orig;
+    NTSLog(@"VodPlayer.startAliPlay");
+    NTSTryStartPiPForAllWindows();
+}
+%end
+
+%hook AlivcNativePlayer
+- (void)startAliPlay {
+    %orig;
+    NTSLog(@"AlivcNativePlayer.startAliPlay");
+    NTSTryStartPiPForAllWindows();
+}
+%end
 
 %end
