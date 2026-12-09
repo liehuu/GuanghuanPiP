@@ -242,7 +242,7 @@ static void hook_viewDidAppear(id self, SEL _cmd, BOOL animated) {
     NTSTryStartPiPForAllWindows();
 }
 %end
-%endgroup
+%end   /* 闭合 %group PlayerHooks */
 
 %ctor {
     // ★ %init 必须在 %group **定义之后**调用。
