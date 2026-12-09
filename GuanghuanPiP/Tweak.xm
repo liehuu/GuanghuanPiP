@@ -1,0 +1,235 @@
+#import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
+#import <AVKit/AVKit.h>
+#import <objc/runtime.h>
+#import <substrate.h>
+
+// 全局PiP控制器缓存
+static NSMutableDictionary<UIView*, AVPictureInPictureController*> *gPiPControllers = nil;
+
+// 判断一个视图是否为视频播放器层
+static BOOL NTSIsVideoPlayerLayer(UIView *view) {
+    if (!view) return NO;
+    NSString *className = NSStringFromClass([view class]);
+    // 匹配已知的播放器层类名
+    if ([className containsString:@"Player"] || [className containsString:@"Video"] ||
+        [className containsString:@"VOD"] || [className containsString:@"Aliyun"] ||
+        [className containsString:@"Alivc"] || [className containsString:@"VH"] ||
+        [className containsString:@"YG"] || [className containsString:@"XE"] ||
+        [className containsString:@"Layer"]) {
+        return YES;
+    }
+    // 如果是AVPlayerLayer或子类
+    if ([view isKindOfClass:[AVPlayerLayer class]]) {
+        return YES;
+    }
+    return NO;
+}
+
+// 获取视图关联的AVPlayer
+static AVPlayer *NTSGetPlayerFromView(UIView *view) {
+    if (!view) return nil;
+
+    // 如果是AVPlayerLayer，直接取player
+    if ([view isKindOfClass:[AVPlayerLayer class]]) {
+        return [(AVPlayerLayer *)view player];
+    }
+
+    // 尝试通过KVC获取player属性
+    @try {
+        id player = [view valueForKey:@"player"];
+        if ([player isKindOfClass:[AVPlayer class]]) {
+            return player;
+        }
+    } @catch (NSException *e) {}
+
+    // 向上查找父视图
+    UIView *superview = view.superview;
+    while (superview) {
+        @try {
+            id player = [superview valueForKey:@"player"];
+            if ([player isKindOfClass:[AVPlayer class]]) {
+                return player;
+            }
+        } @catch (NSException *e) {}
+        superview = superview.superview;
+    }
+
+    return nil;
+}
+
+// 为视图创建/获取PiP控制器
+static AVPictureInPictureController *NTSGetOrCreatePiPController(UIView *view) {
+    if (!gPiPControllers) {
+        gPiPControllers = [NSMutableDictionary dictionary];
+    }
+
+    AVPictureInPictureController *pip = gPiPControllers[view];
+    if (pip) return pip;
+
+    AVPlayer *player = NTSGetPlayerFromView(view);
+    if (!player) return nil;
+
+    AVPlayerLayer *playerLayer = nil;
+    if ([view isKindOfClass:[AVPlayerLayer class]]) {
+        playerLayer = (AVPlayerLayer *)view;
+    } else {
+        // 查找子视图中的AVPlayerLayer
+        for (UIView *sub in view.subviews) {
+            if ([sub isKindOfClass:[AVPlayerLayer class]]) {
+                playerLayer = (AVPlayerLayer *)sub;
+                break;
+            }
+        }
+    }
+
+    if (!playerLayer) return nil;
+
+    // 检查是否支持PiP
+    if (![AVPictureInPictureController isPictureInPictureSupported]) {
+        return nil;
+    }
+
+    pip = [[AVPictureInPictureController alloc] initWithPlayerLayer:playerLayer];
+    if (!pip) return nil;
+
+    pip.delegate = nil; // 可选：设置delegate处理生命周期
+    pip.canStartPictureInPictureAutomaticallyFromInline = YES;
+    pip.requiresLinearPlayback = NO;
+
+    gPiPControllers[view] = pip;
+    return pip;
+}
+
+// 尝试启动PiP
+static void NTSTryStartPiP(UIView *view) {
+    AVPictureInPictureController *pip = NTSGetOrCreatePiPController(view);
+    if (pip && ![pip isPictureInPictureActive] && [pip isPictureInPicturePossible]) {
+        [pip startPictureInPicture];
+        NSLog(@"GuanghuanPiP: Started PiP for %@", view);
+    }
+}
+
+// Hook UIApplication - 应用进入后台时尝试启动PiP
+static void (*orig_applicationDidEnterBackground)(id, SEL, UIApplication*);
+static void hook_applicationDidEnterBackground(id self, SEL _cmd, UIApplication *app) {
+    if (orig_applicationDidEnterBackground) {
+        orig_applicationDidEnterBackground(self, _cmd, app);
+    }
+
+    // 遍历所有窗口，寻找视频播放器并尝试启动PiP
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        for (UIWindow *window in [UIApplication sharedApplication].windows) {
+            if (!window || window.hidden) continue;
+            for (UIView *sub in window.subviews) {
+                if (NTSIsVideoPlayerLayer(sub)) {
+                    NTSTryStartPiP(sub);
+                }
+            }
+        }
+    });
+}
+
+// Hook AVPlayerLayer - 当layer准备好时自动配置PiP
+static void (*orig_playerLayer_setPlayer)(id, SEL, AVPlayer*);
+static void hook_playerLayer_setPlayer(id self, SEL _cmd, AVPlayer *player) {
+    if (orig_playerLayer_setPlayer) {
+        orig_playerLayer_setPlayer(self, _cmd, player);
+    }
+
+    if (player && [AVPictureInPictureController isPictureInPictureSupported]) {
+        // 延迟一下确保layer已添加到视图层级
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (self.superview) {
+                NTSTryStartPiP(self);
+            }
+        });
+    }
+}
+
+// Hook UIViewController - 视图控制器出现时检查
+static void (*orig_viewDidAppear)(id, SEL, BOOL);
+static void hook_viewDidAppear(id self, SEL _cmd, BOOL animated) {
+    if (orig_viewDidAppear) {
+        orig_viewDidAppear(self, _cmd, animated);
+    }
+
+    // 检查当前VC的view中是否有视频播放器
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        for (UIView *sub in self.view.subviews) {
+            if (NTSIsVideoPlayerLayer(sub)) {
+                NTSTryStartPiP(sub);
+            }
+        }
+    });
+}
+
+// 额外Hook：已知播放器类的播放方法
+static void (*orig_startAliPlay)(id, SEL);
+static void hook_startAliPlay(id self, SEL _cmd) {
+    if (orig_startAliPlay) {
+        orig_startAliPlay(self, _cmd);
+    }
+    // 播放开始后尝试启动PiP
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        // 尝试从self获取关联的视图
+        UIView *view = nil;
+        @try {
+            view = [self valueForKey:@"view"];
+        } @catch (NSException *e) {}
+        if (!view) {
+            @try {
+                view = [self valueForKey:@"playerView"];
+            } @catch (NSException *e) {}
+        }
+        if (view && [view isKindOfClass:[UIView class]]) {
+            NTSTryStartPiP(view);
+        }
+    }
+}
+
+// 构造函数入口
+%ctor {
+    // 初始化全局字典
+    gPiPControllers = [NSMutableDictionary dictionary];
+
+    // Hook UIApplicationDelegate - applicationDidEnterBackground
+    Class appClass = [UIApplication class];
+    MSHookMessageEx(appClass, @selector(applicationDidEnterBackground:),
+                    (IMP)hook_applicationDidEnterBackground, (IMP *)&orig_applicationDidEnterBackground);
+
+    // Hook AVPlayerLayer - setPlayer:
+    Class playerLayerClass = NSClassFromString(@"AVPlayerLayer");
+    if (playerLayerClass) {
+        MSHookMessageEx(playerLayerClass, @selector(setPlayer:),
+                        (IMP)hook_playerLayer_setPlayer, (IMP *)&orig_playerLayer_setPlayer);
+    }
+
+    // Hook UIViewController - viewDidAppear:
+    Class vcClass = [UIViewController class];
+    MSHookMessageEx(vcClass, @selector(viewDidAppear:),
+                    (IMP)hook_viewDidAppear, (IMP *)&orig_viewDidAppear);
+
+    // 额外Hook已知的播放器类的播放方法
+    NSArray *playerClasses = @[
+        @"AliyunPlayer", @"VodPlayer", @"AlivcNativePlayer",
+        @"YGVideoPlayer", @"XEVideoPlayer", @"VHPlayer",
+        @"MoviePlayer", @"ListPlayer", @"AliListPlayer"
+    ];
+
+    for (NSString *clsName in playerClasses) {
+        Class cls = NSClassFromString(clsName);
+        if (cls) {
+            SEL startSel = NSSelectorFromString(@"startAliPlay");
+            if ([cls instancesRespondToSelector:startSel]) {
+                MSHookMessageEx(cls, startSel,
+                                (IMP)hook_startAliPlay, (IMP *)&orig_startAliPlay);
+                NSLog(@"GuanghuanPiP: Hooked startAliPlay for %@", clsName);
+            }
+        }
+    }
+
+    NSLog(@"GuanghuanPiP: Tweak loaded successfully for 光环 (com.fmi.newClass, v6.9.7)");
+}
+
+%end

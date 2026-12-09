@@ -1,0 +1,23 @@
+# Build artifacts
+*.deb
+*.dylib
+*.plist
+.theos/
+obj/
+packages/
+.deps/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Theos
+.theos/
+*.dylib
+*.plist
