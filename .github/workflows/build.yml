@@ -44,22 +44,25 @@ jobs:
           # ★ 用 perl 不用 sed：macOS 自带 BSD sed，`-i` 必须带空扩展名参数
           #   （`sed -i "s|a|b|" file` 会把 file 当成命令，报
           #    "extra characters at the end of G command" —— 实测踩过）
-          perl -i -pe "s|iphone:clang:14\\.0:14\\.0|iphone:clang:\$ENV{SDKVER}:14.0|" GuanghuanPiP/Makefile
-          grep TARGET GuanghuanPiP/Makefile
+          # ★ Makefile 在**仓库根**，不在子目录 GuanghuanPiP/ 里
+          perl -i -pe "s|iphone:clang:14\\.0:14\\.0|iphone:clang:\$ENV{SDKVER}:14.0|" Makefile
+          grep TARGET Makefile
 
       - name: Build
         run: |
           export THEOS=/opt/theos
           export PATH="$THEOS/bin:$PATH"
-          cd GuanghuanPiP
+          # 仓库根下直接 make（不用 cd）
+          pwd
+          ls -la
           make clean
           make package DEBUG=0 FINALPACKAGE=1
 
       - name: Verify artifacts
         run: |
-          cd GuanghuanPiP
-          ls -la *.deb
-          for deb in *.deb; do
+          # Theos 产出在 packages/ 或仓库根
+          find . -name "*.deb" -type f
+          for deb in $(find . -name "*.deb" -type f); do
             echo "==== $deb ===="
             dpkg-deb -I "$deb" || true
           done
@@ -68,13 +71,17 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: guanghuan-pip-deb
-          path: GuanghuanPiP/*.deb
+          path: |
+            packages/*.deb
+            *.deb
           retention-days: 30
 
       - name: Create Release on tag
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v1
         with:
-          files: GuanghuanPiP/*.deb
+          files: |
+            packages/*.deb
+            *.deb
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
