@@ -211,8 +211,8 @@ static void hook_viewDidAppear(id self, SEL _cmd, BOOL animated) {
 
     NTSLog(@"GuanghuanPiP: Tweak loaded successfully for 光环 (com.fmi.newClass, v6.9.7)");
 }
-
-%end
+// ★ Logos 的 %ctor { } 用花括号闭合，**不需要** %end。
+//   多写一个 %end 会报 "dangling %end"（实测踩过）。
 
 #pragma mark - 已知播放器类
 
