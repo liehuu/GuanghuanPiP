@@ -1,0 +1,25 @@
+{
+  "total_count": 1,
+  "artifacts": [
+    {
+      "id": 16259058978,
+      "node_id": "MDg6QXJ0aWZhY3QxNjI1OTA1ODk3OA==",
+      "name": "packages-1.0.4",
+      "size_in_bytes": 31827,
+      "url": "https://api.github.com/repos/liehuu/GuanghuanPiP/actions/artifacts/16259058978",
+      "archive_download_url": "https://api.github.com/repos/liehuu/GuanghuanPiP/actions/artifacts/16259058978/zip",
+      "expired": false,
+      "digest": "sha256:dc8ff7cee84c216d98a0a1fff8bf55978ba1759fb018858ec15765b761421afb",
+      "created_at": "2026-12-09T07:42:18Z",
+      "updated_at": "2026-12-09T07:42:18Z",
+      "expires_at": "2027-03-09T07:42:01Z",
+      "workflow_run": {
+        "id": 48254207033,
+        "repository_id": 1489254236,
+        "head_repository_id": 1489254236,
+        "head_branch": "main",
+        "head_sha": "7ca0ef3f4ed0bf533fcec7b7105b66adc56afe84"
+      }
+    }
+  ]
+}

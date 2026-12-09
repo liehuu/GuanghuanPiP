@@ -61,7 +61,7 @@ Description: 光环 6.9.7 视频后台小窗（画中画 / 悬浮窗）播放
 Maintainer: liehuu
 Author: liehuu
 Section: Tweaks
-Depends: mobilesubstrate | ellekit
+Depends: mobilesubstrate
 EOF
 chmod 644 "$STAGE/DEBIAN/control"
 
