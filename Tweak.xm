@@ -5,34 +5,31 @@
 #import <substrate.h>
 
 // ============================================================================
-// 日志：同时写 NSLog 和**落文件**。
-// ★ 为什么要落文件：用户不会敲 `log stream`。前几版 PiP 插件「装完没反应」
-//   但是完全无从判断是没加载、没扫到、还是 PiP 启动失败 —— 三个原因的修法
-//   完全不同。落文件后只要问一句「有没有这个文件」就能分层定位。
-// ★ RootHide 有路径重映射，所以试多个候选路径，取第一个可写的缓存下来。
+// 日志 + 加载自证
+//
+// ★★★ 背景（1.0.2 实测失败）：用户装完「搜不到 GuanghuanPiP.txt」。
+//   原来用 NSFileManager / NSFileHandle 落盘 —— 这两者在 RootHide 的路径
+//   重映射下行为不可靠，可能"没报错但什么都没写"。
+//
+//   改成**最底层的 fopen/fprintf**（C 标准 IO，走系统调用），并且：
+//     ① 优先写 **App 自己的 Documents 目录**（沙盒内必然可写，
+//        不依赖 /var/mobile 这类可能被重映射的路径）
+//     ② 每个候选路径都记录尝试结果，失败也能从日志看出卡在哪
+//     ③ 加一个**不依赖文件系统的信号**：启动后弹一次窗。
+//        窗弹出来 = 加载成功；没弹 = 加载层问题（filter plist / 依赖 / 签名）。
+//        这是唯一能让用户"一眼确认"的手段。
 // ============================================================================
 static NSString *NTSDiagPath = nil;
+static BOOL gShownBanner = NO;
 
-static BOOL NTSAppendFile(NSString *path, NSString *line) {
-    @try {
-        NSFileManager *fm = [NSFileManager defaultManager];
-        if (![fm fileExistsAtPath:path]) {
-            [line writeToFile:path atomically:YES
-                      encoding:NSUTF8StringEncoding error:NULL];
-            return YES;
-        }
-        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
-        if (!fh) return NO;
-        @try {
-            [fh seekToEndOfFile];
-            [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
-        } @finally {
-            [fh closeFile];
-        }
-        return YES;
-    } @catch (NSException *e) {
-        return NO;
-    }
+// 追加一行到文件（C IO，返回是否成功）
+static BOOL NTSAppendFile(const char *path, const char *line) {
+    if (!path || !line) return NO;
+    FILE *f = fopen(path, "a");
+    if (!f) return NO;
+    fprintf(f, "%s\n", line);
+    fclose(f);
+    return YES;
 }
 
 static void NTSDiag(NSString *fmt, ...) {
@@ -42,38 +39,47 @@ static void NTSDiag(NSString *fmt, ...) {
         NSString *line = [[NSString alloc] initWithFormat:fmt arguments:ap];
         va_end(ap);
         if (!line) return;
-        // 带时间戳，好对齐事件顺序
         NSDateFormatter *df = [[NSDateFormatter alloc] init];
         df.dateFormat = @"HH:mm:ss.SSS";
-        NSString *stamped = [NSString stringWithFormat:@"%@ %@\n",
+        NSString *stamped = [NSString stringWithFormat:@"%@ %@",
                              [df stringFromDate:[NSDate date]], line];
         NSLog(@"%@", stamped);
+
         if (NTSDiagPath) {
-            NTSAppendFile(NTSDiagPath, stamped);
-        } else {
-            // 首次调用：找可写路径
-            NSArray *cands = @[
-                @"/var/mobile/GuanghuanPiP.txt",
-                @"/var/mobile/Documents/GuanghuanPiP.txt",
-                @"/tmp/GuanghuanPiP.txt",
-            ];
-            for (NSString *c in cands) {
-                if (stamped.length > 0) {
-                    NSFileManager *fm = [NSFileManager defaultManager];
-                    NSString *dir = [c stringByDeletingLastPathComponent];
-                    BOOL ok = [fm isWritableFileAtPath:dir];
-                    if (ok) {
-                        if (NTSAppendFile(c, stamped)) {
-                            NTSDiagPath = c;
-                            break;
-                        }
-                    }
-                }
-            }
+            NTSAppendFile(NTSDiagPath.UTF8String, stamped.UTF8String);
         }
     } @catch (NSException *e) {}
-    // 用一个统一的宏名，替换原来的 NSLog
 }
+
+// 初始化日志路径。返回第一个能写进去的路径（或 nil）。
+// ★ 试的顺序有讲究：App 沙盒目录最可靠，放最前面。
+static NSString *NTSInitDiagPath(void) {
+    NSMutableArray *cands = [NSMutableArray array];
+
+    // ① App 自己的 Documents / Library/Caches —— 沙盒内，必然可写
+    NSArray *paths = NSSearchPathForDirectoriesInDomains(
+        NSDocumentDirectory, NSUserDomainMask, YES);
+    if (paths.count) {
+        [cands addObject:[paths[0] stringByAppendingPathComponent:@"GuanghuanPiP.txt"]];
+    }
+    paths = NSSearchPathForDirectoriesInDomains(
+        NSCachesDirectory, NSUserDomainMask, YES);
+    if (paths.count) {
+        [cands addObject:[paths[0] stringByAppendingPathComponent:@"GuanghuanPiP.txt"]];
+    }
+    // ② 全局路径（RootHide 有重映射，可能失败，但值得一试）
+    [cands addObject:@"/var/mobile/GuanghuanPiP.txt"];
+    [cands addObject:@"/var/mobile/Documents/GuanghuanPiP.txt"];
+    [cands addObject:@"/tmp/GuanghuanPiP.txt"];
+
+    for (NSString *c in cands) {
+        if (NTSAppendFile(c.UTF8String, "=== probe ===")) {
+            return c;
+        }
+    }
+    return nil;
+}
+
 #define NTSLog(fmt, ...) NTSDiag((fmt), ##__VA_ARGS__)
 
 // ★ 前向声明：下面的手势目标类会用到这两个符号，但它们的定义在后面。
@@ -471,10 +477,14 @@ static void hook_viewDidAppear(id self, SEL _cmd, BOOL animated) {
 %ctor {
     gPiPControllers = [NSMutableDictionary dictionary];
 
-    // ★ 加载即证：constructor 第一句就写文件。
-    //   文件存在 = 插件加载了；不存在 = 加载层问题（filter plist / 依赖 / 签名）。
+    // ★★★ 加载即证：先落盘路径初始化，再写第一条日志。
+    //   顺序不能反 —— 先调 NTSLog 时 NTSDiagPath 还是 nil，那条就只进 NSLog 不落盘。
+    NTSDiagPath = NTSInitDiagPath();
     NTSLog(@"=== GuanghuanPiP 加载 (pid=%d) ===", getpid());
-    NTSLog(@"诊断日志路径: %@", NTSDiagPath ?: @"(未能落盘，仅 NSLog)");
+    NTSLog(@"诊断日志路径: %@", NTSDiagPath ?: @"(!! 所有路径都写不进去)");
+    NTSLog(@"App 文档目录: %@",
+           [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,
+                                                NSUserDomainMask, YES) firstObject] ?: @"?");
 
     // 进后台
     [[NSNotificationCenter defaultCenter]
@@ -494,6 +504,38 @@ static void hook_viewDidAppear(id self, SEL _cmd, BOOL animated) {
                 usingBlock:^(NSNotification *n) {
         NTSLog(@"回到前台，还原悬浮窗");
         NTSRestoreFromFloatWindow();
+
+        // ★★★ 一次性弹窗：**不依赖文件系统**的加载自证。
+        //   1.0.2 用户搜不到日志文件，完全无法判断是"没加载"还是"加载了没写进去"。
+        //   弹窗是最可靠的信号：看到 = 加载成功；看不到 = 加载层问题。
+        //   日志路径一并显示，用户直接照着找文件。
+        if (!gShownBanner) {
+            gShownBanner = YES;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                @try {
+                    UIViewController *root = nil;
+                    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+                        if (!w.hidden && w.rootViewController) { root = w.rootViewController; break; }
+                    }
+                    if (!root) return;
+                    NSString *msg = [NSString stringWithFormat:
+                        @"GuanghuanPiP 已加载\n\n"
+                        @"日志文件:\n%@\n\n"
+                        @"（找不到就在 Filza 里搜 GuanghuanPiP.txt）",
+                        NTSDiagPath ?: @"(未能落盘)"];
+                    UIAlertController *a = [UIAlertController
+                        alertControllerWithTitle:@"PiP 插件诊断"
+                                         message:msg
+                                  preferredStyle:UIAlertControllerStyleAlert];
+                    [a addAction:[UIAlertAction actionWithTitle:@"知道了"
+                                                        style:UIAlertActionStyleDefault
+                                                      handler:nil]];
+                    [root presentViewController:a animated:YES completion:nil];
+                    NTSLog(@"诊断弹窗已显示");
+                } @catch (NSException *e) {}
+            });
+        }
         NSMutableArray *dead = [NSMutableArray array];
         for (NSValue *key in [gPiPControllers allKeys]) {
             if (![gPiPControllers[key] isPictureInPictureActive]) [dead addObject:key];

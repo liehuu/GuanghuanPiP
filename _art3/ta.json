@@ -1,0 +1,25 @@
+{
+  "total_count": 1,
+  "artifacts": [
+    {
+      "id": 16252308651,
+      "node_id": "MDg6QXJ0aWZhY3QxNjI1MjMwODY1MQ==",
+      "name": "guanghuan-pip-deb",
+      "size_in_bytes": 14291,
+      "url": "https://api.github.com/repos/liehuu/GuanghuanPiP/actions/artifacts/16252308651",
+      "archive_download_url": "https://api.github.com/repos/liehuu/GuanghuanPiP/actions/artifacts/16252308651/zip",
+      "expired": false,
+      "digest": "sha256:27acc2369a365a5ec6dc10d3c582fc54637f177d49e42997889db61f52069a09",
+      "created_at": "2026-12-09T05:25:09Z",
+      "updated_at": "2026-12-09T05:25:09Z",
+      "expires_at": "2027-01-08T05:25:07Z",
+      "workflow_run": {
+        "id": 48235713014,
+        "repository_id": 1489254236,
+        "head_repository_id": 1489254236,
+        "head_branch": "main",
+        "head_sha": "cff04e8817126adffa1975d18163d9789d4e4328"
+      }
+    }
+  ]
+}
